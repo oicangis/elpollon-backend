@@ -1,0 +1,198 @@
+### ============================================================================
+### El Pollón API — Checkpoint 1
+### ============================================================================
+### Uso: clic en el ▶️ al lado de cada "### <nombre>" para ejecutar.
+### Los requests que capturan variables (register, createProduct) deben
+### ejecutarse ANTES de los que las usan (get/put/delete por id).
+### ============================================================================
+
+@baseUrl = http://localhost:8080
+@json = application/json
+
+
+### ============================================================================
+### AUTH
+### ============================================================================
+
+### Register — crea usuario + carrito automáticamente
+# @name register
+POST {{baseUrl}}/api/auth/register
+Content-Type: {{json}}
+
+{
+  "username": "user_{{$timestamp}}",
+  "email": "user{{$timestamp}}@test.com",
+  "password": "123456",
+  "phone": "88888888"
+}
+
+> {%
+  client.global.set("userId", response.body.id);
+  client.global.set("userEmail", response.body.email);
+  client.log("userId capturado: " + response.body.id);
+%}
+
+
+### Register — email duplicado (debe fallar con 409 Conflict)
+POST {{baseUrl}}/api/auth/register
+Content-Type: {{json}}
+
+{
+  "username": "otro_{{$timestamp}}",
+  "email": "{{userEmail}}",
+  "password": "123456",
+  "phone": "88888888"
+}
+
+
+### Register — validación fallida (debe fallar con 400 Bad Request)
+POST {{baseUrl}}/api/auth/register
+Content-Type: {{json}}
+
+{
+  "username": "ab",
+  "email": "no-es-email",
+  "password": "123",
+  "phone": "1234567890"
+}
+
+
+### ============================================================================
+### USERS
+### ============================================================================
+
+### Listar todos los usuarios
+GET {{baseUrl}}/api/users
+
+
+### Obtener usuario por id (usa userId capturado del register)
+GET {{baseUrl}}/api/users/{{userId}}
+
+
+### Obtener usuario inexistente (debe fallar con 404)
+GET {{baseUrl}}/api/users/999999
+
+
+### Actualizar usuario
+PUT {{baseUrl}}/api/users/{{userId}}
+Content-Type: {{json}}
+
+{
+  "username": "updated_{{$timestamp}}",
+  "email": "updated{{$timestamp}}@test.com",
+  "phone": "77777777",
+  "role": "ADMIN"
+}
+
+
+### Eliminar usuario (borra también su carrito por cascade)
+### ⚠️ Destructivo — ejecutar al final de la tanda de pruebas
+DELETE {{baseUrl}}/api/users/{{userId}}
+
+
+### ============================================================================
+### PRODUCTS
+### ============================================================================
+
+### Listar productos
+GET {{baseUrl}}/api/products
+
+
+### Obtener producto por id (ajusta el id según lo que devuelva el GET de arriba)
+GET {{baseUrl}}/api/products/1
+
+
+### Crear producto con imagen
+# @name createProduct
+POST {{baseUrl}}/api/products
+Content-Type: multipart/form-data; boundary=WebAppBoundary
+
+--WebAppBoundary
+Content-Disposition: form-data; name="name"
+
+Pollo entero
+--WebAppBoundary
+Content-Disposition: form-data; name="type"
+
+Pollo
+--WebAppBoundary
+Content-Disposition: form-data; name="quantity"
+
+50
+--WebAppBoundary
+Content-Disposition: form-data; name="price"
+
+12.50
+--WebAppBoundary
+Content-Disposition: form-data; name="image"; filename="pollo.jpg"
+Content-Type: image/jpeg
+
+< ./pollo.jpg
+--WebAppBoundary--
+
+> {%
+  client.global.set("productId", response.body.id);
+  client.global.set("imageUrl", response.body.imageUrl);
+  client.log("productId capturado: " + response.body.id);
+  client.log("Imagen servida en: " + response.body.imageUrl);
+%}
+
+
+### Crear producto sin imagen
+# @name createProductNoImage
+POST {{baseUrl}}/api/products
+Content-Type: multipart/form-data; boundary=WebAppBoundary
+
+--WebAppBoundary
+Content-Disposition: form-data; name="name"
+
+Huevos docena
+--WebAppBoundary
+Content-Disposition: form-data; name="type"
+
+Huevos
+--WebAppBoundary
+Content-Disposition: form-data; name="quantity"
+
+100
+--WebAppBoundary
+Content-Disposition: form-data; name="price"
+
+3.50
+--WebAppBoundary--
+
+
+### Actualizar producto (sin cambiar la imagen)
+PUT {{baseUrl}}/api/products/{{productId}}
+Content-Type: multipart/form-data; boundary=WebAppBoundary
+
+--WebAppBoundary
+Content-Disposition: form-data; name="name"
+
+Pollo entero (actualizado)
+--WebAppBoundary
+Content-Disposition: form-data; name="type"
+
+Pollo
+--WebAppBoundary
+Content-Disposition: form-data; name="quantity"
+
+75
+--WebAppBoundary
+Content-Disposition: form-data; name="price"
+
+13.00
+--WebAppBoundary--
+
+
+### Eliminar producto
+### ⚠️ Destructivo — borra también la imagen del disco
+DELETE {{baseUrl}}/api/products/{{productId}}
+
+
+### ============================================================================
+### STATIC — verificar que las imágenes se sirven correctamente
+### ============================================================================
+
+### Ver la imagen del producto creado (usa imageUrl capturado)
+GET {{baseUrl}}{{imageUrl}}

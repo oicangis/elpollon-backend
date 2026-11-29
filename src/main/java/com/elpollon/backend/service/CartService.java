@@ -31,17 +31,20 @@ public class CartService {
     private final ProductRepository productRepository;
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
+    private final StorageService storageService;
 
     public CartService(CartRepository cartRepository,
                        CartItemRepository cartItemRepository,
                        ProductRepository productRepository,
                        OrderRepository orderRepository,
-                       OrderItemRepository orderItemRepository) {
+                       OrderItemRepository orderItemRepository,
+                       StorageService storageService) {
         this.cartRepository = cartRepository;
         this.cartItemRepository = cartItemRepository;
         this.productRepository = productRepository;
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
+        this.storageService = storageService;
     }
 
     @Transactional(readOnly = true)
@@ -56,9 +59,6 @@ public class CartService {
         Product product = productRepository.findById(req.productId())
                 .orElseThrow(() -> ApiException.notFound("Producto no encontrado"));
 
-        // Si ya hay un CartItem de este producto, se hace merge en lugar de
-        // crear un duplicado. Corrige conceptualmente el bug #7 del original
-        // (que creaba una fila nueva por cada add, incluso del mismo producto).
         List<CartItem> items = cartItemRepository.findByCartId(cart.getId());
         CartItem existing = items.stream()
                 .filter(i -> i.getProduct().getId().equals(product.getId()))
@@ -74,7 +74,7 @@ public class CartService {
         }
 
         if (existing != null) {
-            existing.setQuantity(newTotalQty); // dirty checking
+            existing.setQuantity(newTotalQty);
         } else {
             cartItemRepository.save(new CartItem(cart, product, req.quantity()));
         }
@@ -88,7 +88,6 @@ public class CartService {
         CartItem item = cartItemRepository.findById(itemId)
                 .orElseThrow(() -> ApiException.notFound("Ítem no encontrado en el carrito"));
 
-        // Ownership check: no puedes borrar un ítem de otro carrito.
         if (!item.getCart().getId().equals(cart.getId())) {
             throw ApiException.forbidden("El ítem no pertenece a tu carrito");
         }
@@ -105,7 +104,6 @@ public class CartService {
             throw ApiException.conflict("El carrito está vacío");
         }
 
-        // 1. Re-validar stock (puede haber cambiado desde que se añadió al carrito)
         for (CartItem item : items) {
             Product p = item.getProduct();
             if (p.getQuantity() < item.getQuantity()) {
@@ -116,18 +114,14 @@ public class CartService {
             }
         }
 
-        // 2. Calcular total con precios actuales
         BigDecimal total = BigDecimal.ZERO;
         for (CartItem item : items) {
             total = total.add(item.getProduct().getPrice()
                     .multiply(BigDecimal.valueOf(item.getQuantity())));
         }
 
-        // 3. Crear la Order (snapshot: si el producto cambia de precio
-        //    después, este pedido mantiene el precio pagado).
         Order order = orderRepository.save(new Order(cart.getUser(), total));
 
-        // 4. Crear los OrderItem + descontar stock
         List<OrderItemResponse> itemResponses = new ArrayList<>();
         for (CartItem item : items) {
             Product p = item.getProduct();
@@ -138,10 +132,9 @@ public class CartService {
             orderItemRepository.save(new OrderItem(order, p.getName(), unitPrice, qty));
             itemResponses.add(new OrderItemResponse(p.getName(), unitPrice, qty, subtotal));
 
-            p.setQuantity(p.getQuantity() - qty); // dirty checking
+            p.setQuantity(p.getQuantity() - qty);
         }
 
-        // 5. Vaciar el carrito (el Cart en sí se conserva y queda reutilizable)
         cartItemRepository.deleteAll(items);
 
         return new OrderResponse(order.getId(), order.getCreatedAt(), order.getTotal(), itemResponses);
@@ -161,9 +154,7 @@ public class CartService {
         for (CartItem item : items) {
             Product p = item.getProduct();
             BigDecimal subtotal = p.getPrice().multiply(BigDecimal.valueOf(item.getQuantity()));
-            String imageUrl = (p.getImagePath() == null || p.getImagePath().isBlank())
-                    ? null
-                    : "/uploads/" + p.getImagePath();
+            String imageUrl = storageService.resolveUrl(p.getImagePath());
 
             itemResponses.add(new CartItemResponse(
                     item.getId(), p.getId(), p.getName(), p.getType(),
